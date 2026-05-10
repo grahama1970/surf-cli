@@ -48,10 +48,12 @@ const VERSION = "2.0.0";
 const ALIASES = {
   snap: "screenshot",
   read: "page.read",
+  text: "page.text",
   find: "search",
   go: "navigate",
   net: "network",
   "network.dump": "network.get",
+  "tab.activate": "tab.switch",
 };
 
 const REMOVED_COMMANDS = {
@@ -98,7 +100,10 @@ const TOOLS = {
           "with-page": "Include current page context",
           model: "Model: gpt-4o, o1, etc.",
           file: "Attach file",
-          timeout: "Timeout in seconds (default: 2700 = 45min)"
+          timeout: "Timeout in seconds (default: 2700 = 45min)",
+          sentinel: "Wait until the final assistant message contains this exact marker",
+          "stable-polls": "Number of unchanged polls after sentinel before returning",
+          "keep-tab": "Keep the controlled ChatGPT tab open and return its tab id"
         },
         examples: [
           { cmd: 'chatgpt "explain this code"', desc: "Basic query" },
@@ -1704,7 +1709,7 @@ if (args.includes("--script")) {
   return;
 }
 
-const BOOLEAN_FLAGS = ["auto-capture", "json", "stream", "dry-run", "stop-on-error", "fail-fast", "clear", "submit", "all", "case-sensitive", "hard", "annotate", "fullpage", "reset", "no-screenshot", "full", "soft-fail", "has-body", "exclude-static", "v", "vv", "request", "by-tab", "har", "jsonl", "no-save"];
+const BOOLEAN_FLAGS = ["auto-capture", "json", "stream", "dry-run", "stop-on-error", "fail-fast", "clear", "submit", "all", "case-sensitive", "hard", "annotate", "fullpage", "reset", "no-screenshot", "full", "soft-fail", "has-body", "exclude-static", "v", "vv", "request", "by-tab", "har", "jsonl", "no-save", "keep-tab"];
 
 const AUTO_SCREENSHOT_TOOLS = ["click", "type", "key", "smart_type", "form.fill", "form_input", "drag", "hover", "scroll", "scroll.top", "scroll.bottom", "scroll.to", "dialog.accept", "dialog.dismiss", "js", "eval"];
 
@@ -2169,7 +2174,17 @@ const socket = net.createConnection(SOCKET_PATH, () => {
 });
 
 const AI_TOOLS = ["smoke", "chatgpt", "gemini", "perplexity", "ai"];
-const requestTimeout = AI_TOOLS.includes(tool) ? 300000 : 30000;
+const requestedTimeout = Number.isFinite(request?.params?.args?.timeout)
+  ? request.params.args.timeout
+  : null;
+const requestedTimeoutMs = requestedTimeout == null
+  ? null
+  : requestedTimeout < 10000
+    ? requestedTimeout * 1000
+    : requestedTimeout;
+const requestTimeout = AI_TOOLS.includes(tool)
+  ? Math.max(300000, (requestedTimeoutMs || 2700000) + 30000)
+  : 30000;
 const timeout = setTimeout(() => {
   console.error(`Error: Request timed out (${requestTimeout / 1000}s)`);
   socket.destroy();
@@ -2420,6 +2435,9 @@ async function handleResponse(response) {
     console.log(data.response);
     if (data.imagePath) {
       console.log(`\nImage saved: ${data.imagePath}`);
+    }
+    if (data.tabId) {
+      console.error(`Tab ID: ${data.tabId}`);
     }
     console.error(`\n[${data.model || 'unknown'} | ${((data.tookMs || 0) / 1000).toFixed(1)}s]`);
   } else if (tool === "perplexity" && data?.response) {

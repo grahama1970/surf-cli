@@ -2641,6 +2641,60 @@ export async function handleMessage(
       return { tabId: tab.id };
     }
 
+    case "CHATGPT_GET_OR_CREATE_TAB": {
+      const name = message.name || "webgpt";
+      const url = message.url || "https://chatgpt.com/";
+      let tabId = tabNameRegistry.get(name);
+      let tab: chrome.tabs.Tab | null = null;
+
+      if (tabId) {
+        try {
+          tab = await chrome.tabs.get(tabId);
+        } catch {
+          tabNameRegistry.delete(name);
+          tabId = undefined;
+        }
+      }
+
+      if (!tabId || !tab) {
+        const existing = await chrome.tabs.query({ url: "https://chatgpt.com/*" });
+        tab = existing.find((candidate) => candidate.id !== undefined) || null;
+        tabId = tab?.id;
+      }
+
+      if (!tabId || !tab) {
+        tab = await chrome.tabs.create({ url, active: true });
+        if (!tab.id) throw new Error("Failed to create ChatGPT tab");
+        tabId = tab.id;
+      } else {
+        tab = await chrome.tabs.update(tabId, { active: true });
+        if (tab.windowId) {
+          await chrome.windows.update(tab.windowId, { focused: true });
+        }
+      }
+
+      tabNameRegistry.set(name, tabId);
+      const currentTab = await chrome.tabs.get(tabId);
+      if (currentTab.status !== "complete") {
+        await new Promise<void>((resolve) => {
+          const listener = (updatedTabId: number, info: chrome.tabs.TabChangeInfo) => {
+            if (updatedTabId === tabId && info.status === "complete") {
+              chrome.tabs.onUpdated.removeListener(listener);
+              resolve();
+            }
+          };
+          chrome.tabs.onUpdated.addListener(listener);
+          setTimeout(() => {
+            chrome.tabs.onUpdated.removeListener(listener);
+            resolve();
+          }, 30000);
+        });
+      }
+      await cdp.attach(tabId).catch(() => {});
+      await waitForRuntimeReady(tabId, 10000);
+      return { tabId, name, reused: true, url: currentTab.url || url };
+    }
+
     case "CHATGPT_CLOSE_TAB": {
       const chatTabId = message.tabId;
       if (chatTabId) {
@@ -2862,7 +2916,7 @@ const COMMANDS_WITHOUT_TAB = new Set([
   "CREATE_TAB_GROUP", "UNGROUP_TABS", "LIST_TAB_GROUPS", "GET_HISTORY", "SEARCH_HISTORY",
   "GET_COOKIES", "SET_COOKIE", "DELETE_COOKIES", "GET_BOOKMARKS", "ADD_BOOKMARK", 
   "DELETE_BOOKMARK", "DIALOG_DISMISS", "DIALOG_ACCEPT", "DIALOG_INFO",
-  "CHATGPT_NEW_TAB", "CHATGPT_CLOSE_TAB", "CHATGPT_EVALUATE", "CHATGPT_CDP_COMMAND",
+  "CHATGPT_NEW_TAB", "CHATGPT_GET_OR_CREATE_TAB", "CHATGPT_CLOSE_TAB", "CHATGPT_EVALUATE", "CHATGPT_CDP_COMMAND",
   "GET_CHATGPT_COOKIES", "GET_GOOGLE_COOKIES",
   "PERPLEXITY_NEW_TAB", "PERPLEXITY_CLOSE_TAB", "PERPLEXITY_EVALUATE", "PERPLEXITY_CDP_COMMAND",
   "WINDOW_NEW", "WINDOW_LIST", "WINDOW_FOCUS", "WINDOW_CLOSE", "WINDOW_RESIZE",

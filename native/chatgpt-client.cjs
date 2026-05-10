@@ -307,21 +307,27 @@ async function clickSend(cdp, inputCdp) {
   return true;
 }
 
-async function waitForResponse(cdp, timeoutMs = 2700000) {
+async function waitForResponse(cdp, timeoutMs = 2700000, options = {}) {
+  const sentinel = options.sentinel || null;
+  const sentinelLiteral = JSON.stringify(sentinel);
   const deadline = Date.now() + timeoutMs;
-  let previousLength = 0;
+  let previousText = "";
   let stableCycles = 0;
-  const requiredStableCycles = 6;
+  const requiredStableCycles = Number.isInteger(options.stablePolls) && options.stablePolls > 0
+    ? options.stablePolls
+    : 6;
   const minStableMs = 1200;
   let lastChangeAt = Date.now();
   while (Date.now() < deadline) {
     const snapshot = await evaluate(
       cdp,
       `(() => {
+        const SENTINEL = ${sentinelLiteral};
         const CONVERSATION_SELECTOR = '${SELECTORS.conversationTurn}';
         const ASSISTANT_SELECTOR = '${SELECTORS.assistantMessage}';
         const STOP_SELECTOR = '${SELECTORS.stopButton}';
         const FINISHED_SELECTOR = '${SELECTORS.finishedActions}';
+        const pageText = (document.body?.innerText || document.body?.textContent || '').trim();
         const isAssistantTurn = (node) => {
           if (!(node instanceof HTMLElement)) return false;
           const role = (node.getAttribute('data-message-author-role') || '').toLowerCase();
@@ -330,7 +336,11 @@ async function waitForResponse(cdp, timeoutMs = 2700000) {
           if (turn === 'assistant') return true;
           return Boolean(node.querySelector(ASSISTANT_SELECTOR));
         };
-        const turns = Array.from(document.querySelectorAll(CONVERSATION_SELECTOR));
+        const directAssistantTurns = Array.from(document.querySelectorAll(ASSISTANT_SELECTOR))
+          .filter((node) => node instanceof HTMLElement);
+        const turns = directAssistantTurns.length
+          ? directAssistantTurns
+          : Array.from(document.querySelectorAll(CONVERSATION_SELECTOR));
         let lastAssistantTurn = null;
         for (let i = turns.length - 1; i >= 0; i--) {
           if (isAssistantTurn(turns[i])) {
@@ -338,8 +348,15 @@ async function waitForResponse(cdp, timeoutMs = 2700000) {
             break;
           }
         }
+        const pageTextContainsSentinel = Boolean(SENTINEL && pageText.includes(SENTINEL));
         if (!lastAssistantTurn) {
-          return { text: '', stopVisible: Boolean(document.querySelector(STOP_SELECTOR)), finished: false };
+          return {
+            text: '',
+            stopVisible: Boolean(document.querySelector(STOP_SELECTOR)),
+            finished: false,
+            source: 'no-assistant-turn',
+            pageTextContainsSentinel,
+          };
         }
         const messageRoot = lastAssistantTurn.querySelector(ASSISTANT_SELECTOR) || lastAssistantTurn;
         const contentRoot = messageRoot.querySelector('.markdown') || 
@@ -350,30 +367,37 @@ async function waitForResponse(cdp, timeoutMs = 2700000) {
         const stopVisible = Boolean(document.querySelector(STOP_SELECTOR));
         const finished = Boolean(lastAssistantTurn.querySelector(FINISHED_SELECTOR));
         const messageId = messageRoot.getAttribute('data-message-id') || null;
-        return { text, stopVisible, finished, messageId, turnIndex: turns.length - 1 };
+        return { text, stopVisible, finished, messageId, turnIndex: turns.length - 1, source: 'assistant-dom', pageTextContainsSentinel };
       })()`
     );
     if (!snapshot) {
       await delay(400);
       continue;
     }
-    const currentLength = (snapshot.text || "").length;
-    if (currentLength > previousLength) {
-      previousLength = currentLength;
+    const currentText = snapshot.text || "";
+    const currentLength = currentText.length;
+    if (currentText !== previousText) {
+      previousText = currentText;
       stableCycles = 0;
       lastChangeAt = Date.now();
     } else {
       stableCycles++;
     }
     const stableMs = Date.now() - lastChangeAt;
-    if (!snapshot.stopVisible) {
+    const hasSentinel = sentinel ? (snapshot.text || "").includes(sentinel) : true;
+    if (!snapshot.stopVisible && hasSentinel) {
       const stableEnough = stableCycles >= requiredStableCycles && stableMs >= minStableMs;
       const finishedVisible = snapshot.finished;
-      if ((finishedVisible || stableEnough) && currentLength > 0) {
+      const responseComplete = sentinel ? stableEnough : (finishedVisible || stableEnough);
+      if (responseComplete && currentLength > 0) {
         return {
           text: snapshot.text,
           messageId: snapshot.messageId,
           turnIndex: snapshot.turnIndex,
+          sentinel,
+          hasSentinel,
+          source: snapshot.source,
+          pageTextContainsSentinel: snapshot.pageTextContainsSentinel,
         };
       }
     }
@@ -388,6 +412,9 @@ async function query(options) {
     model,
     file,
     timeout = 2700000,
+    sentinel,
+    stablePolls,
+    keepTab = false,
     getCookies,
     createTab,
     closeTab,
@@ -439,16 +466,25 @@ async function query(options) {
     log("Prompt typed");
     await clickSend(cdp, inputCdp);
     log("Prompt sent, waiting for response...");
-    const response = await waitForResponse(cdp, timeout);
+    const response = await waitForResponse(cdp, timeout, { sentinel, stablePolls });
+    const conversationUrl = await evaluate(cdp, "window.location.href").catch(() => null);
     log(`Response received (${response.text.length} chars)`);
     return {
       response: response.text,
       model: model || "current",
+      tabId,
+      controlledTabId: tabId,
+      conversationUrl,
       messageId: response.messageId,
+      responseSource: response.source,
+      sentinel,
+      hasSentinel: response.hasSentinel,
       tookMs: Date.now() - startTime,
     };
   } finally {
-    await closeTab(tabId).catch(() => {});
+    if (!keepTab) {
+      await closeTab(tabId).catch(() => {});
+    }
   }
 }
 

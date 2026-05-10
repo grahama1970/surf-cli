@@ -446,7 +446,7 @@ function handleToolRequest(msg, socket) {
   }
   
   if (extensionMsg.type === "CHATGPT_QUERY") {
-    const { query, model, withPage, file, timeout } = extensionMsg;
+    const { query, model, withPage, file, timeout, sentinel, stablePolls, keepTab, targetTabId } = extensionMsg;
     
     queueAiRequest(async () => {
       let pageContext = null;
@@ -479,6 +479,9 @@ function handleToolRequest(msg, socket) {
         model,
         file,
         timeout,
+        sentinel,
+        stablePolls,
+        keepTab,
         getCookies: () => new Promise((resolve) => {
           const cookieId = ++requestCounter;
           pendingToolRequests.set(cookieId, {
@@ -490,14 +493,78 @@ function handleToolRequest(msg, socket) {
           writeMessage({ type: "GET_CHATGPT_COOKIES", id: cookieId });
         }),
         createTab: () => new Promise((resolve) => {
-          const tabCreateId = ++requestCounter;
-          pendingToolRequests.set(tabCreateId, {
+          if (!keepTab) {
+            const tabCreateId = ++requestCounter;
+            pendingToolRequests.set(tabCreateId, {
+              socket: null,
+              originalId: null,
+              tool: "create_tab",
+              onComplete: (r) => resolve(r)
+            });
+            writeMessage({ type: "CHATGPT_NEW_TAB", id: tabCreateId });
+            return;
+          }
+
+          const requestedTabId = Number.parseInt(targetTabId || extensionMsg.tabId, 10);
+          if (Number.isFinite(requestedTabId) && requestedTabId > 0) {
+            const switchId = ++requestCounter;
+            pendingToolRequests.set(switchId, {
+              socket: null,
+              originalId: null,
+              tool: "switch_tab",
+              onComplete: (r) => {
+                if (r?.error) {
+                  const tabCreateId = ++requestCounter;
+                  pendingToolRequests.set(tabCreateId, {
+                    socket: null,
+                    originalId: null,
+                    tool: "create_tab",
+                    onComplete: (created) => resolve(created)
+                  });
+                  writeMessage({ type: "CHATGPT_NEW_TAB", id: tabCreateId });
+                  return;
+                }
+                resolve({ tabId: requestedTabId, reused: true });
+              }
+            });
+            writeMessage({ type: "SWITCH_TAB", tabId: requestedTabId, id: switchId });
+            return;
+          }
+
+          const listId = ++requestCounter;
+          pendingToolRequests.set(listId, {
             socket: null,
             originalId: null,
-            tool: "create_tab",
-            onComplete: (r) => resolve(r)
+            tool: "list_tabs",
+            onComplete: (tabsResult) => {
+              const tabs = tabsResult?.tabs || [];
+              const chatgptTab = tabs
+                .filter((tab) => typeof tab.url === "string" && tab.url.startsWith("https://chatgpt.com/"))
+                .sort((a, b) => (b.id || 0) - (a.id || 0))[0];
+
+              if (!chatgptTab?.id) {
+                const tabCreateId = ++requestCounter;
+                pendingToolRequests.set(tabCreateId, {
+                  socket: null,
+                  originalId: null,
+                  tool: "create_tab",
+                  onComplete: (r) => resolve(r)
+                });
+                writeMessage({ type: "CHATGPT_NEW_TAB", id: tabCreateId });
+                return;
+              }
+
+              const switchId = ++requestCounter;
+              pendingToolRequests.set(switchId, {
+                socket: null,
+                originalId: null,
+                tool: "switch_tab",
+                onComplete: () => resolve({ tabId: chatgptTab.id, reused: true, url: chatgptTab.url })
+              });
+              writeMessage({ type: "SWITCH_TAB", tabId: chatgptTab.id, id: switchId });
+            }
           });
-          writeMessage({ type: "CHATGPT_NEW_TAB", id: tabCreateId });
+          writeMessage({ type: "LIST_TABS", id: listId });
         }),
         closeTab: (tabIdToClose) => new Promise((resolve) => {
           const tabCloseId = ++requestCounter;
@@ -537,6 +604,13 @@ function handleToolRequest(msg, socket) {
       sendToolResponse(socket, originalId, {
         response: result.response,
         model: result.model,
+        tabId: result.tabId,
+        controlledTabId: result.controlledTabId,
+        conversationUrl: result.conversationUrl,
+        messageId: result.messageId,
+        responseSource: result.responseSource,
+        sentinel: result.sentinel,
+        hasSentinel: result.hasSentinel,
         tookMs: result.tookMs
       }, null);
     }).catch((err) => {

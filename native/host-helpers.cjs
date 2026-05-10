@@ -53,6 +53,9 @@ function formatToolContent(result, log = () => {}) {
   
   // Handle ChatGPT/Gemini responses
   if (result.response !== undefined && result.model !== undefined && result.tookMs !== undefined) {
+    if (result.controlledTabId || result.sentinel || result.responseSource) {
+      return text(JSON.stringify(result));
+    }
     let output = result.response;
     if (result.imagePath) {
       output += `\n\n*Image saved to: ${result.imagePath}*`;
@@ -983,6 +986,10 @@ function mapToolToMessage(tool, args, tabId) {
         model: a.model,
         withPage: a["with-page"],
         file: a.file,
+        sentinel: a.sentinel,
+        stablePolls: a["stable-polls"] ? parseInt(a["stable-polls"], 10) : undefined,
+        keepTab: a["keep-tab"] === true,
+        targetTabId: a["target-tab-id"] ? parseInt(a["target-tab-id"], 10) : undefined,
         timeout: a.timeout ? parseInt(a.timeout, 10) * 1000 : 2700000,
         ...baseMsg 
       };
