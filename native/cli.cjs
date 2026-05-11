@@ -2441,6 +2441,15 @@ async function handleResponse(response) {
     if (data.tabId) {
       console.error(`Tab ID: ${data.tabId}`);
     }
+    if (data.activated !== undefined) {
+      console.error(`Activated: ${data.activated}`);
+    }
+    if (data.tabWasCreated !== undefined) {
+      console.error(`TabWasCreated: ${data.tabWasCreated}`);
+    }
+    if (data.noActivate !== undefined) {
+      console.error(`NoActivate: ${data.noActivate}`);
+    }
     console.error(`\n[${data.model || 'unknown'} | ${((data.tookMs || 0) / 1000).toFixed(1)}s]`);
   } else if (tool === "perplexity" && data?.response) {
     console.log(data.response);
