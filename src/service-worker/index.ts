@@ -324,19 +324,22 @@ export async function handleMessage(
 
     case "EXECUTE_SCREENSHOT": {
       if (!tabId) throw new Error("No tabId provided");
-      
+      const noActivate = message.noActivate === true;
+
       try {
         await chrome.tabs.sendMessage(tabId, { type: "HIDE_FOR_TOOL_USE" });
       } catch (e) {}
       await new Promise(resolve => setTimeout(resolve, 50));
-      
+
       try {
         let result: { base64: string; width: number; height: number };
         let scaleInfo = { scaleX: 1, scaleY: 1 };
         let usedFallback = false;
-        
+        let method: "cdp" | "cdp_fullpage" | "visible_tab_fallback" = "cdp";
+
         if (message.fullpage) {
           result = await captureFullPage(tabId, message.maxHeight || 4000);
+          method = "cdp_fullpage";
           try {
             const viewport = await cdp.getViewportSize(tabId);
             const dpr = result.width / viewport.width;
@@ -354,6 +357,10 @@ export async function handleMessage(
               };
             } catch {}
           } catch (cdpError) {
+            // In --no-activate mode, captureVisibleTab would capture whatever the
+            // user has foreground (wrong tab) — refuse to fall back and surface
+            // the CDP error so the operator sees the real failure.
+            if (noActivate) throw cdpError;
             const tab = await chrome.tabs.get(tabId);
             if (!tab.windowId) throw cdpError;
             const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
@@ -368,24 +375,25 @@ export async function handleMessage(
             result = { base64, width: bitmap.width, height: bitmap.height };
             bitmap.close();
             usedFallback = true;
+            method = "visible_tab_fallback";
           }
         }
-        
+
         if (message.annotate && !usedFallback) {
           try {
             const treeResult = await chrome.tabs.sendMessage(tabId, {
               type: "GET_ELEMENT_BOUNDS_FOR_ANNOTATION",
             }, { frameId: 0 });
-            
+
             if (treeResult?.elements && treeResult.elements.length > 0) {
               result = await annotateScreenshot(result, treeResult.elements, scaleInfo);
             }
           } catch {}
         }
-        
+
         const screenshotId = generateScreenshotId();
         cacheScreenshot(screenshotId, result);
-        return { ...result, screenshotId };
+        return { ...result, screenshotId, method, authoritative: method !== "visible_tab_fallback" };
       } finally {
         try {
           await chrome.tabs.sendMessage(tabId, { type: "SHOW_AFTER_TOOL_USE" });
@@ -2614,9 +2622,10 @@ export async function handleMessage(
     }
 
     case "CHATGPT_NEW_TAB": {
+      const noActivate = message.noActivate === true;
       const tab = await chrome.tabs.create({
         url: "https://chatgpt.com/",
-        active: true,
+        active: !noActivate,
       });
       if (!tab.id) throw new Error("Failed to create tab");
       const currentTab = await chrome.tabs.get(tab.id);
@@ -2638,14 +2647,17 @@ export async function handleMessage(
       await cdp.attach(tab.id);
       // Wait for JS runtime to be ready after CDP attach
       await waitForRuntimeReady(tab.id, 10000);
-      return { tabId: tab.id };
+      return { tabId: tab.id, activated: !noActivate, tabWasCreated: true };
     }
 
     case "CHATGPT_GET_OR_CREATE_TAB": {
       const name = message.name || "webgpt";
       const url = message.url || "https://chatgpt.com/";
+      const noActivate = message.noActivate === true;
       let tabId = tabNameRegistry.get(name);
       let tab: chrome.tabs.Tab | null = null;
+      let tabWasCreated = false;
+      let activated = false;
 
       if (tabId) {
         try {
@@ -2663,14 +2675,17 @@ export async function handleMessage(
       }
 
       if (!tabId || !tab) {
-        tab = await chrome.tabs.create({ url, active: true });
+        tab = await chrome.tabs.create({ url, active: !noActivate });
         if (!tab.id) throw new Error("Failed to create ChatGPT tab");
         tabId = tab.id;
-      } else {
+        tabWasCreated = true;
+        activated = !noActivate;
+      } else if (!noActivate) {
         tab = await chrome.tabs.update(tabId, { active: true });
         if (tab.windowId) {
           await chrome.windows.update(tab.windowId, { focused: true });
         }
+        activated = true;
       }
 
       tabNameRegistry.set(name, tabId);
@@ -2692,7 +2707,25 @@ export async function handleMessage(
       }
       await cdp.attach(tabId).catch(() => {});
       await waitForRuntimeReady(tabId, 10000);
-      return { tabId, name, reused: true, url: currentTab.url || url };
+      return { tabId, name, reused: !tabWasCreated, url: currentTab.url || url, activated, tabWasCreated };
+    }
+
+    case "GET_FOCUS_STATE": {
+      let focusedWindowId: number | null = null;
+      let activeTabId: number | null = null;
+      let activeTabUrl: string | null = null;
+      try {
+        const win = await chrome.windows.getLastFocused({ populate: false });
+        focusedWindowId = typeof win.id === "number" ? win.id : null;
+        if (focusedWindowId !== null) {
+          const tabs = await chrome.tabs.query({ active: true, windowId: focusedWindowId });
+          if (tabs.length > 0) {
+            activeTabId = typeof tabs[0].id === "number" ? tabs[0].id : null;
+            activeTabUrl = typeof tabs[0].url === "string" ? tabs[0].url : null;
+          }
+        }
+      } catch {}
+      return { focusedWindowId, activeTabId, activeTabUrl };
     }
 
     case "CHATGPT_CLOSE_TAB": {

@@ -93,17 +93,18 @@ const TOOLS = {
   ai: {
     desc: "AI assistants (ChatGPT, Gemini)",
     commands: {
-      "chatgpt": { 
-        desc: "Send prompt to ChatGPT (uses browser cookies)", 
-        args: ["query"], 
-        opts: { 
+      "chatgpt": {
+        desc: "Send prompt to ChatGPT (uses browser cookies)",
+        args: ["query"],
+        opts: {
           "with-page": "Include current page context",
           model: "Model: gpt-4o, o1, etc.",
           file: "Attach file",
           timeout: "Timeout in seconds (default: 2700 = 45min)",
           sentinel: "Wait until the final assistant message contains this exact marker",
           "stable-polls": "Number of unchanged polls after sentinel before returning",
-          "keep-tab": "Keep the controlled ChatGPT tab open and return its tab id"
+          "keep-tab": "Keep the controlled ChatGPT tab open and return its tab id",
+          "no-activate": "Do not foreground the controlled tab or its window (requires --target-tab-id)"
         },
         examples: [
           { cmd: 'chatgpt "explain this code"', desc: "Basic query" },
@@ -167,6 +168,7 @@ const TOOLS = {
     desc: "Tab management",
     commands: {
       "tab.list": { desc: "List all open tabs", args: [], examples: [{ cmd: "tab.list", desc: "Show all tabs" }] },
+      "focus.state": { desc: "Get focused window id and active tab id", args: [], examples: [{ cmd: "focus.state --json", desc: "Report which tab/window is foreground" }] },
       "tab.new": { 
         desc: "Open new tab", 
         args: ["url"], 
@@ -1709,7 +1711,7 @@ if (args.includes("--script")) {
   return;
 }
 
-const BOOLEAN_FLAGS = ["auto-capture", "json", "stream", "dry-run", "stop-on-error", "fail-fast", "clear", "submit", "all", "case-sensitive", "hard", "annotate", "fullpage", "reset", "no-screenshot", "full", "soft-fail", "has-body", "exclude-static", "v", "vv", "request", "by-tab", "har", "jsonl", "no-save", "keep-tab"];
+const BOOLEAN_FLAGS = ["auto-capture", "json", "stream", "dry-run", "stop-on-error", "fail-fast", "clear", "submit", "all", "case-sensitive", "hard", "annotate", "fullpage", "reset", "no-screenshot", "full", "soft-fail", "has-body", "exclude-static", "v", "vv", "request", "by-tab", "har", "jsonl", "no-save", "keep-tab", "no-activate"];
 
 const AUTO_SCREENSHOT_TOOLS = ["click", "type", "key", "smart_type", "form.fill", "form_input", "drag", "hover", "scroll", "scroll.top", "scroll.bottom", "scroll.to", "dialog.accept", "dialog.dismiss", "js", "eval"];
 

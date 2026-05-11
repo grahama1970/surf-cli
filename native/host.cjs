@@ -446,8 +446,8 @@ function handleToolRequest(msg, socket) {
   }
   
   if (extensionMsg.type === "CHATGPT_QUERY") {
-    const { query, model, withPage, file, timeout, sentinel, stablePolls, keepTab, targetTabId } = extensionMsg;
-    
+    const { query, model, withPage, file, timeout, sentinel, stablePolls, keepTab, targetTabId, noActivate } = extensionMsg;
+
     queueAiRequest(async () => {
       let pageContext = null;
       if (withPage) {
@@ -468,12 +468,12 @@ function handleToolRequest(msg, socket) {
           };
         }
       }
-      
+
       let fullPrompt = query;
       if (pageContext) {
         fullPrompt = `Page: ${pageContext.url}\n\n${pageContext.text}\n\n---\n\n${query}`;
       }
-      
+
       const result = await chatgptClient.query({
         prompt: fullPrompt,
         model,
@@ -482,6 +482,7 @@ function handleToolRequest(msg, socket) {
         sentinel,
         stablePolls,
         keepTab,
+        noActivate,
         getCookies: () => new Promise((resolve) => {
           const cookieId = ++requestCounter;
           pendingToolRequests.set(cookieId, {
@@ -501,12 +502,18 @@ function handleToolRequest(msg, socket) {
               tool: "create_tab",
               onComplete: (r) => resolve(r)
             });
-            writeMessage({ type: "CHATGPT_NEW_TAB", id: tabCreateId });
+            writeMessage({ type: "CHATGPT_NEW_TAB", noActivate, id: tabCreateId });
             return;
           }
 
           const requestedTabId = Number.parseInt(targetTabId || extensionMsg.tabId, 10);
           if (Number.isFinite(requestedTabId) && requestedTabId > 0) {
+            if (noActivate) {
+              // Skip SWITCH_TAB entirely — CDP attaches to the tab regardless of
+              // active state, and SWITCH_TAB foregrounds the tab + window.
+              resolve({ tabId: requestedTabId, reused: true, activated: false, tabWasCreated: false });
+              return;
+            }
             const switchId = ++requestCounter;
             pendingToolRequests.set(switchId, {
               socket: null,
@@ -521,10 +528,10 @@ function handleToolRequest(msg, socket) {
                     tool: "create_tab",
                     onComplete: (created) => resolve(created)
                   });
-                  writeMessage({ type: "CHATGPT_NEW_TAB", id: tabCreateId });
+                  writeMessage({ type: "CHATGPT_NEW_TAB", noActivate, id: tabCreateId });
                   return;
                 }
-                resolve({ tabId: requestedTabId, reused: true });
+                resolve({ tabId: requestedTabId, reused: true, activated: true, tabWasCreated: false });
               }
             });
             writeMessage({ type: "SWITCH_TAB", tabId: requestedTabId, id: switchId });
@@ -550,7 +557,12 @@ function handleToolRequest(msg, socket) {
                   tool: "create_tab",
                   onComplete: (r) => resolve(r)
                 });
-                writeMessage({ type: "CHATGPT_NEW_TAB", id: tabCreateId });
+                writeMessage({ type: "CHATGPT_NEW_TAB", noActivate, id: tabCreateId });
+                return;
+              }
+
+              if (noActivate) {
+                resolve({ tabId: chatgptTab.id, reused: true, url: chatgptTab.url, activated: false, tabWasCreated: false });
                 return;
               }
 
@@ -559,7 +571,7 @@ function handleToolRequest(msg, socket) {
                 socket: null,
                 originalId: null,
                 tool: "switch_tab",
-                onComplete: () => resolve({ tabId: chatgptTab.id, reused: true, url: chatgptTab.url })
+                onComplete: () => resolve({ tabId: chatgptTab.id, reused: true, url: chatgptTab.url, activated: true, tabWasCreated: false })
               });
               writeMessage({ type: "SWITCH_TAB", tabId: chatgptTab.id, id: switchId });
             }
@@ -611,7 +623,10 @@ function handleToolRequest(msg, socket) {
         responseSource: result.responseSource,
         sentinel: result.sentinel,
         hasSentinel: result.hasSentinel,
-        tookMs: result.tookMs
+        tookMs: result.tookMs,
+        activated: result.activated,
+        tabWasCreated: result.tabWasCreated,
+        noActivate: result.noActivate
       }, null);
     }).catch((err) => {
       sendToolResponse(socket, originalId, null, err.message);
@@ -1069,10 +1084,12 @@ function processInput() {
                   finalDims = `${result.width}x${result.height}, from ${origWidth}x${origHeight}`;
                 }
               }
-              sendToolResponse(socket, originalId, { 
+              sendToolResponse(socket, originalId, {
                 message: `Saved to ${savePath} (${finalDims})`,
                 path: savePath,
                 screenshotId: msg.screenshotId,  // Preserve for upload_image workflow
+                method: msg.method,
+                authoritative: msg.authoritative,
               }, null);
             } catch (e) {
               sendToolResponse(socket, originalId, null, `Failed to save: ${e.message}`);

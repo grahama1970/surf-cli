@@ -62,6 +62,35 @@ describe("mapToolToMessage", () => {
       expect(msg.type).toBe("NEW_TAB");
       expect(msg.url).toBe("https://example.com");
     });
+
+    it("maps focus.state to GET_FOCUS_STATE", () => {
+      const msg = helpers.mapToolToMessage("focus.state", {});
+      expect(msg.type).toBe("GET_FOCUS_STATE");
+    });
+  });
+
+  describe("chatgpt no-activate plumbing", () => {
+    it("sets noActivate=false by default on chatgpt", () => {
+      const msg = helpers.mapToolToMessage("chatgpt", { query: "hi" });
+      expect(msg.type).toBe("CHATGPT_QUERY");
+      expect(msg.noActivate).toBe(false);
+    });
+
+    it("threads --no-activate into noActivate=true on chatgpt", () => {
+      const msg = helpers.mapToolToMessage("chatgpt", { query: "hi", "no-activate": true });
+      expect(msg.noActivate).toBe(true);
+    });
+
+    it("sets noActivate=false by default on screenshot", () => {
+      const msg = helpers.mapToolToMessage("screenshot", {});
+      expect(msg.type).toBe("EXECUTE_SCREENSHOT");
+      expect(msg.noActivate).toBe(false);
+    });
+
+    it("threads --no-activate into noActivate=true on screenshot", () => {
+      const msg = helpers.mapToolToMessage("screenshot", { "no-activate": true });
+      expect(msg.noActivate).toBe(true);
+    });
   });
 
   describe("error cases", () => {

@@ -415,6 +415,7 @@ async function query(options) {
     sentinel,
     stablePolls,
     keepTab = false,
+    noActivate = false,
     getCookies,
     createTab,
     closeTab,
@@ -480,6 +481,9 @@ async function query(options) {
       sentinel,
       hasSentinel: response.hasSentinel,
       tookMs: Date.now() - startTime,
+      activated: tabInfo.activated === true,
+      tabWasCreated: tabInfo.tabWasCreated === true,
+      noActivate: noActivate === true,
     };
   } finally {
     if (!keepTab) {

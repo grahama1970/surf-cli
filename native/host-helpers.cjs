@@ -531,15 +531,16 @@ function mapToolToMessage(tool, args, tabId) {
     case "tabs_context":
       return { type: "GET_TABS" };
     case "screenshot":
-      return { 
-        type: "EXECUTE_SCREENSHOT", 
+      return {
+        type: "EXECUTE_SCREENSHOT",
         savePath: a.savePath || a.output,  // Accept both savePath (CLI) and output (MCP)
         annotate: a.annotate || false,
         fullpage: a.fullpage || false,
         maxHeight: a["max-height"] || 4000,
         fullRes: a.full || false,
         maxSize: a["max-size"] || 1200,
-        ...baseMsg 
+        noActivate: a["no-activate"] === true,
+        ...baseMsg
       };
     case "javascript_tool":
       return { type: "EXECUTE_JAVASCRIPT", code: a.code, ...baseMsg };
@@ -694,6 +695,8 @@ function mapToolToMessage(tool, args, tabId) {
       return { type: "CLOSE_TAB", tabId: a.tab_id || a.tabId, tabIds: a.tab_ids || a.tabIds };
     case "tab.list":
       return { type: "LIST_TABS" };
+    case "focus.state":
+      return { type: "GET_FOCUS_STATE" };
     case "tab.new":
       return { type: "NEW_TAB", url: a.url, urls: a.urls };
     case "tab.switch": {
@@ -980,18 +983,19 @@ function mapToolToMessage(tool, args, tabId) {
       return { type: "HISTORY_SEARCH", query: a.query, limit: a.limit !== undefined ? parseInt(a.limit, 10) : 20 };
     case "chatgpt":
       if (!a.query) throw new Error("query required");
-      return { 
-        type: "CHATGPT_QUERY", 
-        query: a.query, 
+      return {
+        type: "CHATGPT_QUERY",
+        query: a.query,
         model: a.model,
         withPage: a["with-page"],
         file: a.file,
         sentinel: a.sentinel,
         stablePolls: a["stable-polls"] ? parseInt(a["stable-polls"], 10) : undefined,
         keepTab: a["keep-tab"] === true,
+        noActivate: a["no-activate"] === true,
         targetTabId: a["target-tab-id"] ? parseInt(a["target-tab-id"], 10) : undefined,
         timeout: a.timeout ? parseInt(a.timeout, 10) * 1000 : 2700000,
-        ...baseMsg 
+        ...baseMsg
       };
     case "gemini":
       if (!a.query && !a["generate-image"]) throw new Error("query required");
