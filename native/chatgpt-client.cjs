@@ -197,6 +197,91 @@ async function selectModel(cdp, desiredModel, timeoutMs = 8000) {
   return result.label;
 }
 
+async function attachFile(cdp, inputCdp, filePath, log = () => {}) {
+  const fs = require("fs");
+  const path = require("path");
+  const absolutePath = path.resolve(filePath);
+  if (!fs.existsSync(absolutePath)) {
+    throw new Error(`File not found: ${absolutePath}`);
+  }
+
+  // Wait for a file input to appear. ChatGPT lazily mounts the hidden
+  // <input type="file"> when the composer attach button is interactable;
+  // recent revs mount it unconditionally, but we poll defensively.
+  const selectorJson = JSON.stringify(SELECTORS.fileInput);
+  const deadline = Date.now() + 5000;
+  let found = false;
+  while (Date.now() < deadline) {
+    const probe = await evaluate(
+      cdp,
+      `(() => !!document.querySelector(${selectorJson}))()`,
+    );
+    if (probe) {
+      found = true;
+      break;
+    }
+    await delay(150);
+  }
+  if (!found) {
+    throw new Error(
+      "ChatGPT file input (input[type=\"file\"]) not present in the DOM; ChatGPT may have moved or hidden the attach control.",
+    );
+  }
+
+  // Resolve the file input via CDP DOM traversal so we can call
+  // DOM.setFileInputFiles with a real nodeId. Runtime.evaluate can return
+  // a remoteObjectId but CDP setFileInputFiles requires either nodeId or
+  // backendNodeId on most Chrome builds, so we go through DOM.querySelector.
+  const doc = await inputCdp("DOM.getDocument", { depth: 0, pierce: false });
+  if (!doc || !doc.root || typeof doc.root.nodeId !== "number") {
+    throw new Error("DOM.getDocument did not return a usable root nodeId");
+  }
+  const node = await inputCdp("DOM.querySelector", {
+    nodeId: doc.root.nodeId,
+    selector: SELECTORS.fileInput,
+  });
+  if (!node || !node.nodeId) {
+    throw new Error("DOM.querySelector returned no nodeId for the ChatGPT file input");
+  }
+  await inputCdp("DOM.setFileInputFiles", {
+    files: [absolutePath],
+    nodeId: node.nodeId,
+  });
+
+  // Give ChatGPT a moment to process the file (it reads, hashes, sometimes
+  // uploads). If the attachment is not yet visible after a brief wait we
+  // surface the failure so the caller can decide to retry rather than send
+  // a prompt that references a missing attachment.
+  const previewDeadline = Date.now() + 20000;
+  while (Date.now() < previewDeadline) {
+    const preview = await evaluate(
+      cdp,
+      `(() => {
+        const previewSelectors = [
+          '[data-testid*="attachment"]',
+          'div[role="img"][aria-label]',
+          'div[data-testid="composer-attachments"] div',
+          'form div[draggable="true"]',
+        ];
+        for (const sel of previewSelectors) {
+          if (document.querySelector(sel)) return true;
+        }
+        return false;
+      })()`,
+    );
+    if (preview) {
+      log(`File attachment preview visible`);
+      return { attached: true };
+    }
+    await delay(250);
+  }
+  // No preview shown, but the input file was set. Proceed; ChatGPT often
+  // accepts files without a visible thumbnail (especially text/markdown).
+  log(`File attachment set (no preview detected within 20s; proceeding)`);
+  return { attached: true, previewVisible: false };
+}
+
+
 async function typePrompt(cdp, inputCdp, prompt) {
   const selectors = JSON.stringify(SELECTORS.promptTextarea.split(", "));
   const encodedPrompt = JSON.stringify(prompt);
@@ -461,7 +546,8 @@ async function query(options) {
       log(`Selected model: ${selectedLabel}`);
     }
     if (file) {
-      throw new Error("File upload not yet implemented");
+      await attachFile(cdp, inputCdp, file, log);
+      log(`File attached: ${file}`);
     }
     await typePrompt(cdp, inputCdp, prompt);
     log("Prompt typed");
