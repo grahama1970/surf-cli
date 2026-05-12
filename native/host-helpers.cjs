@@ -997,6 +997,15 @@ function mapToolToMessage(tool, args, tabId) {
         timeout: a.timeout ? parseInt(a.timeout, 10) * 1000 : 2700000,
         ...baseMsg
       };
+    case "chatgpt.extract":
+      if (!a["tab-id"] && !a.tabId && !baseMsg.tabId) throw new Error("--tab-id required");
+      return {
+        type: "CHATGPT_EXTRACT",
+        targetTabId: parseInt(a["tab-id"] || a.tabId || baseMsg.tabId, 10),
+        sentinel: a.sentinel,
+        timeout: a.timeout ? parseInt(a.timeout, 10) * 1000 : 12000,
+        ...baseMsg
+      };
     case "gemini":
       if (!a.query && !a["generate-image"]) throw new Error("query required");
       return {

@@ -113,6 +113,18 @@ const TOOLS = {
           { cmd: 'chatgpt "analyze" --model gpt-4o', desc: "Specify model" },
         ]
       },
+      "chatgpt.extract": {
+        desc: "Extract the last assistant DOM message from an existing ChatGPT tab",
+        args: [],
+        opts: {
+          "tab-id": "Controlled ChatGPT tab id",
+          sentinel: "Require/report this completion marker in assistant DOM text",
+          timeout: "CDP extraction timeout in seconds (default: 12)"
+        },
+        examples: [
+          { cmd: 'chatgpt.extract --tab-id 837343543 --sentinel "<<<WEBGPT_DONE:...>>>"', desc: "Recover completed WebGPT output" },
+        ]
+      },
       "gemini": { 
         desc: "Send prompt to Gemini (uses browser cookies)", 
         args: ["query"], 
@@ -1808,6 +1820,7 @@ const PRIMARY_ARG_MAP = {
   ai: "query",
   gemini: "query",
   chatgpt: "query",
+  "chatgpt.extract": null,
   perplexity: "query",
   navigate: "url",
   go: "url",
@@ -2175,7 +2188,7 @@ const socket = net.createConnection(SOCKET_PATH, () => {
   socket.write(JSON.stringify(request) + "\n");
 });
 
-const AI_TOOLS = ["smoke", "chatgpt", "gemini", "perplexity", "ai"];
+const AI_TOOLS = ["smoke", "chatgpt", "chatgpt.extract", "gemini", "perplexity", "ai"];
 const requestedTimeout = Number.isFinite(request?.params?.args?.timeout)
   ? request.params.args.timeout
   : null;
@@ -2433,7 +2446,7 @@ async function handleResponse(response) {
     for (const [key, val] of Object.entries(data.paths)) {
       console.log(`${key}: ${val}`);
     }
-  } else if ((tool === "chatgpt" || tool === "gemini") && data?.response) {
+  } else if ((tool === "chatgpt" || tool === "chatgpt.extract" || tool === "gemini") && data?.response) {
     console.log(data.response);
     if (data.imagePath) {
       console.log(`\nImage saved: ${data.imagePath}`);

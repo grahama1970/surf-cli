@@ -634,6 +634,48 @@ function handleToolRequest(msg, socket) {
     
     return;
   }
+
+  if (extensionMsg.type === "CHATGPT_EXTRACT") {
+    const requestedTabId = Number.parseInt(extensionMsg.targetTabId || extensionMsg.tabId, 10);
+    if (!Number.isFinite(requestedTabId) || requestedTabId <= 0) {
+      sendToolResponse(socket, originalId, null, "--tab-id required");
+      return;
+    }
+
+    chatgptClient.extractAssistantResponse({
+      tabId: requestedTabId,
+      sentinel: extensionMsg.sentinel,
+      timeout: extensionMsg.timeout,
+      cdpEvaluate: (tabId, expression) => new Promise((resolve) => {
+        const evalId = ++requestCounter;
+        pendingToolRequests.set(evalId, {
+          socket: null,
+          originalId: null,
+          tool: "cdp_evaluate",
+          onComplete: (r) => resolve(r)
+        });
+        writeMessage({ type: "CHATGPT_EVALUATE", tabId, expression, id: evalId });
+      }),
+    }).then((result) => {
+      sendToolResponse(socket, originalId, {
+        response: result.response,
+        tabId: result.tabId,
+        controlledTabId: result.controlledTabId,
+        messageId: result.messageId,
+        responseSource: result.responseSource,
+        sentinel: result.sentinel,
+        hasSentinel: result.hasSentinel,
+        pageTextContainsSentinel: result.pageTextContainsSentinel,
+        stopVisible: result.stopVisible,
+        finished: result.finished,
+        turnIndex: result.turnIndex,
+      }, null);
+    }).catch((err) => {
+      sendToolResponse(socket, originalId, null, err.message);
+    });
+
+    return;
+  }
   
   if (extensionMsg.type === "PERPLEXITY_QUERY") {
     const { query, mode, model, withPage, timeout } = extensionMsg;

@@ -81,6 +81,22 @@ describe("mapToolToMessage", () => {
       expect(msg.noActivate).toBe(true);
     });
 
+    it("maps chatgpt.extract to assistant DOM extraction on an explicit tab", () => {
+      const msg = helpers.mapToolToMessage("chatgpt.extract", {
+        "tab-id": "837343543",
+        sentinel: "<<<WEBGPT_DONE:test>>>",
+        timeout: "12",
+      });
+      expect(msg.type).toBe("CHATGPT_EXTRACT");
+      expect(msg.targetTabId).toBe(837343543);
+      expect(msg.sentinel).toBe("<<<WEBGPT_DONE:test>>>");
+      expect(msg.timeout).toBe(12000);
+    });
+
+    it("requires an explicit tab for chatgpt.extract", () => {
+      expect(() => helpers.mapToolToMessage("chatgpt.extract", {})).toThrow("--tab-id required");
+    });
+
     it("sets noActivate=false by default on screenshot", () => {
       const msg = helpers.mapToolToMessage("screenshot", {});
       expect(msg.type).toBe("EXECUTE_SCREENSHOT");
